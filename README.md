@@ -375,13 +375,13 @@ matched on something off screen simply shows no highlight.
 workspace, the way Herdr's own Go to picker shows them, and the preview stays:
 
 ```
-  ◐ pacebeats                                          current · working
-  ├─ · server                                                  pacebeats
-  ├─ ◐ Redesign week loading screen               pacebeats · claude · working
-  └─ · logs                                                    pacebeats
-  ◉ erestor                                    feat/retry-queue · needs you
-▌ ├─ ◉ retry queue backoff                       erestor · codex · needs you
-  └─ ✓ migrations                                erestor · gemini · idle
+  ◐ faceteams                                          current · working
+  ├─ · server                                                  faceteams
+  ├─ ◐ Redesign week loading screen               faceteams · claude · working
+  └─ · logs                                                    faceteams
+  ◉ ereston                                    feat/retry-queue · needs you
+▌ ├─ ◉ retry queue backoff                       ereston · codex · needs you
+  └─ ✓ migrations                                ereston · gemini · idle
 ```
 
 Groups follow Herdr's workspace order with no query and their best match with

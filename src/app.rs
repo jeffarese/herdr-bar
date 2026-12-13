@@ -1439,12 +1439,12 @@ mod tests {
 
     #[test]
     fn terms_may_match_different_fields() {
-        assert!(score(&["retry", "codex"], &["retry queue backoff", "erestor", "codex"]).is_some());
+        assert!(score(&["retry", "codex"], &["retry queue backoff", "ereston", "codex"]).is_some());
     }
 
     #[test]
     fn a_term_matching_nothing_rejects_the_row() {
-        assert!(score(&["nope"], &["retry queue", "erestor"]).is_none());
+        assert!(score(&["nope"], &["retry queue", "ereston"]).is_none());
     }
 
     #[test]
@@ -2042,7 +2042,7 @@ mod tests {
         let mut t = tree_bar();
         let layout = compute_layout(100, 30, false);
         let lines: Vec<String> = t.bar.list_rows(&layout).iter().map(|line| crate::textutil::strip_ansi(line)).collect();
-        let header = lines.iter().find(|line| line.contains("pacebeats")).unwrap();
+        let header = lines.iter().find(|line| line.contains("faceteams")).unwrap();
         assert!(!header.contains("├─") && !header.contains("space"), "{header}");
         assert!(lines.iter().any(|line| line.contains("├─ ")));
         assert_eq!(lines.iter().filter(|line| line.contains("└─ ")).count(), 2);

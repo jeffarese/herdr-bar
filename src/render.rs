@@ -883,22 +883,22 @@ mod tests {
     #[test]
     fn context_is_not_repeated_when_the_summary_already_shows_it() {
         let mut item = items().into_iter().find(|i| !i.detail.is_empty()).unwrap();
-        item.detail = "pacebeats".into();
-        item.subtitle = "/Users/dev/workspace/pacebeats".into();
-        item.workspace_label = "pacebeats".into();
+        item.detail = "faceteams".into();
+        item.subtitle = "/Users/dev/workspace/faceteams".into();
+        item.workspace_label = "faceteams".into();
         let plain = strip_ansi(&draw(&theme(), &item, &row(&[]), 120, false, None));
-        assert_eq!(plain.matches("pacebeats").count(), 1);
+        assert_eq!(plain.matches("faceteams").count(), 1);
     }
 
     #[test]
     fn context_is_not_repeated_when_it_is_the_title() {
         let mut item = items().into_iter().find(|i| i.agent.as_deref() == Some("codex")).unwrap();
-        item.title = "erestor".into();
+        item.title = "ereston".into();
         item.detail = String::new();
-        item.subtitle = "/Users/dev/workspace/erestor".into();
-        item.workspace_label = "erestor".into();
+        item.subtitle = "/Users/dev/workspace/ereston".into();
+        item.workspace_label = "ereston".into();
         let plain = strip_ansi(&draw(&theme(), &item, &row(&[]), 120, false, None));
-        assert_eq!(plain.matches("erestor").count(), 1);
+        assert_eq!(plain.matches("ereston").count(), 1);
     }
 
     #[test]
