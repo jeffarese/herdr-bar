@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 - Name the tab of any agent Herdr lists (Devin, Cursor, Kimi, Hermes...) from
   the pane title reported to Herdr with `pane.report_metadata` (#34). Herdr's
