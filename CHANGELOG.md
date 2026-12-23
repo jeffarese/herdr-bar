@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Name the tab of any agent Herdr lists (Devin, Cursor, Kimi, Hermes...) from
+  the pane title reported to Herdr with `pane.report_metadata` (#34). Herdr's
+  own integrations report no title, so a hook, an extension or the agent has to
+  send one. Bare agent names, folders and program paths are ignored, and the
+  terminal title of these agents is not read. For the agents with a source of
+  their own, the reported title is used while that source has none, before
+  Claude's transcript.
+- Add Grok Build as an `auto_titles` source (#34). Grok sets its terminal title
+  to `<session title> - grok` between turns, so the title is read from there
+  with the suffix removed. During a turn it starts with a spinner and the
+  activity, and the tab keeps its name. A title reported to Herdr goes first.
 - Add `"layout": "tree"` (#33), which groups the rows under their workspace
   with `├─`/`└─` branches, as Herdr's Go to picker does, while keeping the
   preview. Groups follow Herdr's workspace order, or their best match while
