@@ -444,22 +444,52 @@ fn first_truthy<'a>(values: &[&'a Value]) -> &'a Value {
     values.iter().find(|v| v.truthy()).copied().unwrap_or(&NULL)
 }
 
+/// The task title of an agent: the one its own source gives, or else the title
+/// something reported to Herdr for the pane.
 pub(crate) fn agent_title(agent: &Value, pane: &Value) -> String {
-    match agent.get("agent").as_str() {
-        Some("omo") => return omo_title(agent, pane),
-        // agy leaves the shell's terminal title in place, so it names nothing;
-        // the title comes from the session's annotation instead.
-        Some("agy") => return String::new(),
+    let title = match agent.get("agent").as_str() {
+        Some("omo") => omo_title(agent, pane),
         // omo is built on pi, and Herdr reports its panes as either.
         Some("pi") => {
             let title = omo_title(agent, pane);
-            if !title.is_empty() {
-                return title;
-            }
+            if title.is_empty() { terminal_title_name(agent, pane) } else { title }
         }
-        _ => {}
+        // grok's terminal title names the session only between turns, so a
+        // reported title goes first, or the tab would alternate between them.
+        Some("grok") => {
+            let title = reported_title(agent, pane);
+            if title.is_empty() { terminal_title_name(agent, pane) } else { title }
+        }
+        None | Some("claude" | "codex" | "opencode" | "copilot") => terminal_title_name(agent, pane),
+        // agy leaves the shell's terminal title in place, so it names nothing;
+        // the title comes from the session's annotation instead. What any other
+        // agent writes there is unknown: a status, the shell's prompt, a task.
+        Some(_) => String::new(),
+    };
+    if title.is_empty() { reported_title(agent, pane) } else { title }
+}
+
+/// The title a hook, an extension or the agent itself reported to Herdr
+/// (`pane.report_metadata`), or "" when there is none or it names no task.
+fn reported_title(agent: &Value, pane: &Value) -> String {
+    let title = title_of(first_truthy(&[pane.get("title"), agent.get("title")]));
+    let folded = pystr::casefold(&title);
+    let agent_name = [agent.get("agent"), agent.get("display_agent"), pane.get("display_agent")]
+        .iter()
+        .any(|name| name.as_str().is_some_and(|name| pystr::casefold(name) == folded));
+    if agent_name || names_nothing(&title, str_or_empty(first_truthy(&[agent.get("cwd"), pane.get("cwd")]))) {
+        return String::new();
     }
-    terminal_title_name(agent, pane)
+    title
+}
+
+/// Whether a title is empty, a bare agent name, the folder or a program path.
+fn names_nothing(title: &str, cwd: &str) -> bool {
+    let folded = pystr::casefold(title);
+    ["", "codex", "claude", "claude code"].contains(&folded.as_str())
+        || folded == pystr::casefold(&pyos::path_name(cwd))
+        || folded == pystr::casefold(cwd)
+        || is_program_path(title)
 }
 
 /// The name an agent's terminal title carries, or "" when it names nothing.
@@ -477,6 +507,8 @@ pub(crate) fn terminal_title_name(agent: &Value, pane: &Value) -> String {
         title = opencode_title(&title);
     } else if agent.get("agent").as_str() == Some("copilot") {
         title = copilot_title(str_or_empty(terminal_title));
+    } else if agent.get("agent").as_str() == Some("grok") {
+        title = grok_title(str_or_empty(terminal_title));
     } else {
         let suffix = format!(" | {}", folder);
         if !folder.is_empty() && title.ends_with(&suffix) {
@@ -484,13 +516,7 @@ pub(crate) fn terminal_title_name(agent: &Value, pane: &Value) -> String {
             title = pystr::strip(&title.chars().take(keep).collect::<String>()).to_string();
         }
     }
-    let folded = pystr::casefold(&title);
-    let generic = ["", "codex", "claude", "claude code"];
-    if generic.contains(&folded.as_str())
-        || folded == pystr::casefold(&folder)
-        || folded == pystr::casefold(cwd)
-        || is_program_path(&title)
-    {
+    if names_nothing(&title, cwd) {
         return String::new();
     }
     title
@@ -542,6 +568,21 @@ fn copilot_title(title: &str) -> String {
         Some(name) => title_str(name),
         None => String::new(),
     }
+}
+
+/// Grok Build publishes `<session title> - grok` between turns, and `grok`
+/// until the session has a title. During a turn a spinner and the activity come
+/// first (`⠋ - Thinking - <session title> - grok`, of which Herdr strips the
+/// leading spinner), and `⚠ Action Required` before those. An activity can hold
+/// the separator itself and the session title may be missing, so nothing is
+/// inferred from a title with those parts.
+fn grok_title(title: &str) -> String {
+    let Some(name) = pystr::strip(title).strip_suffix(" - grok") else { return String::new() };
+    let spinner = |c: char| ('⠁'..='⣿').contains(&c);
+    if name.starts_with("- ") || name.starts_with("⚠ ") || name.starts_with("Action Required") || name.contains(spinner) {
+        return String::new();
+    }
+    title_str(name)
 }
 
 /// `re.sub(r"[^a-z0-9_-]+", "-", text)`
@@ -684,7 +725,7 @@ pub fn candidates(snapshot: &Value, owned: &Map, follow_new_sessions: bool) -> V
         }
         let session = first_truthy(&[agent.get("agent_session"), pane.get("agent_session")]);
         let kind = agent.get("agent");
-        let Some(kind_text) = kind.as_str().filter(|k| matches!(*k, "claude" | "codex" | "pi" | "omo" | "opencode" | "copilot" | "agy")) else { continue };
+        let Some(kind_text) = kind.as_str().filter(|k| !k.is_empty()) else { continue };
         let suggested = agent_title(agent, pane);
         let mut session_id: Option<String> = None;
         if session.truthy() {
@@ -694,15 +735,23 @@ pub fn candidates(snapshot: &Value, owned: &Map, follow_new_sessions: bool) -> V
             // pi's integration reports the transcript's absolute path instead of
             // an opaque session id. Nothing is read from it here, so the path is
             // only checked for the shape that makes it a usable identity.
-            let wanted = if kind_text == "pi" { "path" } else { "id" };
-            if session.get("kind").as_str() != Some(wanted) {
+            let session_kind = session.get("kind").as_str();
+            let known_kind = match kind_text {
+                "pi" => session_kind == Some("path"),
+                "claude" | "codex" | "omo" | "opencode" | "copilot" | "agy" => session_kind == Some("id"),
+                _ => matches!(session_kind, Some("id" | "path")),
+            };
+            if !known_kind {
                 continue;
             }
             let Some(value) = session.get("value").as_str() else { continue };
             let valid = match kind_text {
                 "pi" => is_session_path(value),
                 "opencode" => is_opencode_session_id(value),
-                _ => is_session_id(value),
+                "claude" | "codex" | "omo" | "copilot" | "agy" => is_session_id(value),
+                // Each agent has its own id format. Nothing is looked up by it,
+                // so any id will do to tell one session from the next.
+                _ => !value.is_empty(),
             };
             if !valid {
                 continue;
@@ -869,7 +918,10 @@ impl AutoTitles {
                 }
             } else if candidate.agent == "agy" {
                 if let Some(session) = &candidate.session {
-                    title = title_str(&crate::antigravity::title(session));
+                    let annotated = title_str(&crate::antigravity::title(session));
+                    if !annotated.is_empty() {
+                        title = annotated;
+                    }
                 }
             }
             if self.lowercase_titles {
@@ -1028,6 +1080,57 @@ mod tests {
             assert_eq!(title(text), expected, "{}", text);
         }
         assert_eq!(title(&format!("{} - GitHub Copilot", "x".repeat(100))), format!("{}…", "x".repeat(79)));
+    }
+
+    #[test]
+    fn grok_titles() {
+        for (text, expected) in [
+            ("Repair login - grok", "Repair login"),
+            ("Fix - the - bug - grok", "Fix - the - bug"),
+            ("grok", ""),
+            ("Repair login", ""),
+            // During a turn, with and without the spinner Herdr strips.
+            ("- Thinking - Repair login - grok", ""),
+            ("⠋ - Thinking - Repair login - grok", ""),
+            ("- Waiting - grok", ""),
+            ("⚠ Action Required - ⠙ - Running: cargo test - Repair login - grok", ""),
+            ("⚠ Action Required - Repair login - grok", ""),
+            ("Action Required - Repair login - grok", ""),
+        ] {
+            assert_eq!(grok_title(text), expected, "{}", text);
+        }
+    }
+
+    #[test]
+    fn reported_titles() {
+        let title = |agent: &str, pane: &str| agent_title(&pyjson::loads(agent).unwrap(), &pyjson::loads(pane).unwrap());
+        // From the pane or the agent, cleaned like any other title.
+        assert_eq!(title(r#"{"agent": "devin", "cwd": "/work/app"}"#, r#"{"title": "Repair\n login"}"#), "Repair login");
+        assert_eq!(title(r#"{"agent": "cursor", "title": "Repair login"}"#, "{}"), "Repair login");
+        // The agent's name, the folder and program paths name no task.
+        for (text, display) in [
+            ("Devin", "null"),
+            ("My Devin", r#""my devin""#),
+            ("app", "null"),
+            ("/work/app", "null"),
+            (r"C:\\x\\devin.exe", "null"),
+            ("", "null"),
+        ] {
+            let agent = format!(r#"{{"agent": "devin", "cwd": "/work/app", "display_agent": {}}}"#, display);
+            assert_eq!(title(&agent, &format!(r#"{{"title": "{}"}}"#, text)), "", "{}", text);
+        }
+        // What an agent without a source of its own writes to the terminal is
+        // not known to be a task.
+        assert_eq!(title(r#"{"agent": "devin", "terminal_title_stripped": "me@host: ~/app"}"#, "{}"), "");
+        // An agent's own source goes first, and the reported title stands in.
+        let codex = |terminal: &str| format!(r#"{{"agent": "codex", "cwd": "/work/app", "terminal_title_stripped": "{}"}}"#, terminal);
+        assert_eq!(title(&codex("Repair login | app"), r#"{"title": "Reported"}"#), "Repair login");
+        assert_eq!(title(&codex("app"), r#"{"title": "Reported"}"#), "Reported");
+        assert_eq!(title(r#"{"agent": "omo", "tokens": {"omo_task": "Repair login"}}"#, r#"{"title": "Reported"}"#), "Repair login");
+        assert_eq!(title(r#"{"agent": "omo", "terminal_title_stripped": "OmO - Running eval"}"#, r#"{"title": "Reported"}"#), "Reported");
+        // grok's own title comes and goes with its turns, so it goes second.
+        assert_eq!(title(r#"{"agent": "grok", "terminal_title_stripped": "Repair login - grok"}"#, r#"{"title": "Reported"}"#), "Reported");
+        assert_eq!(title(r#"{"agent": "grok", "terminal_title_stripped": "Repair login - grok"}"#, "{}"), "Repair login");
     }
 
     #[test]
@@ -1606,6 +1709,20 @@ mod tests {
             });
         }
 
+        /// An agent of any kind, with the session id its integration reports.
+        fn other(&self, kind: &str, session: &str) {
+            self.edit(|s| {
+                let agent = first(s, "agents");
+                agent.insert("agent", Value::str(kind));
+                agent.insert("agent_session", json(&format!(r#"{{"agent": "{}", "kind": "id", "value": "{}"}}"#, kind, session)));
+            });
+        }
+
+        /// The title reported to Herdr for the pane.
+        fn report(&self, title: &str) {
+            self.edit(|s| first(s, "panes").insert("title", Value::str(title)));
+        }
+
         /// What agy's annotation for `session` says from now on.
         fn annotate(&self, session: &str, title: &str) {
             let directory = self.temp.path().join("home").join(".gemini").join("antigravity-cli").join("annotations");
@@ -1827,6 +1944,90 @@ mod tests {
         t.titles.configure(&config(r#"{"follow_new_sessions": true}"#));
         t.apply();
         assert_eq!(t.calls(), vec!["Fix login", "Other task"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_annotation_goes_before_a_reported_title() {
+        let mut t = Titles::new();
+        t.agy();
+        t.report("Reported");
+        t.apply();
+        assert_eq!(t.calls(), vec!["Reported"]);
+        t.annotate(SESSION, "Fix login");
+        t.apply();
+        t.apply();
+        assert_eq!(t.calls(), vec!["Reported", "Fix login"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grok_title_is_read_between_turns_and_kept_during_them() {
+        let mut t = Titles::new();
+        t.other("grok", SESSION);
+        for title in ["grok", "- Thinking - grok", "- Thinking - Repair login - grok"] {
+            t.agent("terminal_title_stripped", Value::str(title));
+            t.apply();
+        }
+        assert!(t.calls().is_empty());
+        for title in ["Repair login - grok", "- Running: cargo test - Repair login - grok", "Repair login - grok"] {
+            t.agent("terminal_title_stripped", Value::str(title));
+            t.apply();
+        }
+        assert_eq!(t.calls(), vec!["Repair login"]);
+        t.agent("terminal_title_stripped", Value::str("Repair OAuth - grok"));
+        t.apply();
+        assert_eq!(t.calls(), vec!["Repair login", "Repair OAuth"]);
+        assert!(!t.reader_called());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn any_agent_follows_its_reported_title() {
+        for (kind, session) in [("devin", "calm-otter"), ("cursor", SESSION), ("letta", "default:agent-1"), ("indexer", "42")] {
+            let mut t = Titles::new();
+            t.other(kind, session);
+            t.agent("terminal_title_stripped", Value::str("me@host: ~/work/app"));
+            t.apply();
+            t.report(kind);
+            t.apply();
+            assert!(t.calls().is_empty(), "{}", kind);
+            t.report("Repair login");
+            t.apply();
+            t.apply();
+            t.report("Repair OAuth");
+            t.apply();
+            // A report that expires leaves the name in place.
+            t.report("");
+            t.apply();
+            assert_eq!(t.calls(), vec!["Repair login", "Repair OAuth"], "{}", kind);
+            // Another session does not take the name over by default.
+            t.other(kind, "another");
+            t.report("Other task");
+            t.apply();
+            assert_eq!(t.calls().len(), 2, "{}", kind);
+            assert!(!t.reader_called());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reported_title_needs_no_session_but_not_another_agents() {
+        let mut t = Titles::new();
+        t.other("devin", "calm-otter");
+        t.report("Repair login");
+        for session in [
+            r#"{"agent": "cursor", "kind": "id", "value": "calm-otter"}"#,
+            r#"{"agent": "devin", "kind": "id", "value": ""}"#,
+            r#"{"agent": "devin", "kind": "other", "value": "calm-otter"}"#,
+        ] {
+            t.agent("agent_session", json(session));
+            t.apply();
+        }
+        assert!(t.calls().is_empty());
+        t.drop_session();
+        t.apply();
+        assert_eq!(t.calls(), vec!["Repair login"]);
     }
 
     #[cfg(unix)]

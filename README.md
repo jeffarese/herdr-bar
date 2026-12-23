@@ -126,8 +126,9 @@ strips a prefix from a label it has detected as belonging to another writer.
 
 ## Auto title: automatic tab naming
 
-With `"auto_titles": true` (the default), unnamed Claude, Codex, Pi, OmO, OpenCode, Copilot and Antigravity tabs pick up their agent's
-task title automatically, even while the bar is closed. The watcher checks every two seconds and follows
+With `"auto_titles": true` (the default), unnamed Claude, Codex, Pi, OmO, OpenCode, Copilot, Antigravity and Grok tabs pick up their agent's
+task title automatically, and so does a tab with any other agent whose title is
+[reported to Herdr](#titles-for-any-other-agent), even while the bar is closed. The watcher checks every two seconds and follows
 later task-title changes. Codex's trailing ` | folder` is removed, as are Pi's
 leading `π - ` and trailing ` - folder`, so a Pi tab named `/name Repair login`
 in `~/dev/app` reads `Repair login`; a bare folder or agent name is ignored
@@ -143,9 +144,33 @@ every step. Antigravity CLI (`agy`) leaves the shell's terminal title in
 place, so its tabs are named from the title agy writes to
 `~/.gemini/antigravity-cli/annotations/<conversation id>.pbtxt`; this needs
 Herdr's integration (`herdr integration install antigravity-cli`), which
-reports the conversation id when agy handles a prompt. Claude's local transcript supplies its generated title or first
-human prompt when Herdr has no useful terminal title yet. No extra model
-requests are made.
+reports the conversation id when agy handles a prompt. Grok's trailing
+` - grok` is removed, so `Repair login - grok` reads `Repair login`; while Grok
+works, its title starts with a spinner and the current activity, so the tab
+keeps its name until the turn ends. This expects Grok's default title items.
+Claude's local transcript supplies its generated title or first human prompt
+when Herdr has no useful terminal title yet. No extra model requests are made.
+
+### Titles for any other agent
+
+Devin, Cursor, Kimi, Hermes and any other agent Herdr lists are named from the
+pane title reported to Herdr with `pane.report_metadata`. Herdr's own
+integrations report sessions and states but no title, so an agent hook, an
+extension or the agent itself has to send it:
+
+```bash
+herdr pane report-metadata "$HERDR_PANE_ID" --source user:devin-title \
+  --agent devin --title "Repair login"
+```
+
+The tab follows later reports, and keeps its name when a report is cleared or
+expires. A bare agent name, folder or program path is ignored. The terminal
+title of these agents is not read, because it may be a status or the shell's
+prompt. For the agents above that have a source of their own, the reported
+title is used while that source has none, before Claude's transcript; for Grok
+it goes first.
+
+### How automatic names behave
 
 - **Lowercase titles.** Set `"lowercase_titles": true` in the plugin's
   `config.json` to lowercase generated task titles. The default is `false`.
@@ -423,9 +448,9 @@ Optional. Write `config.json` in the plugin config directory
 | `selection_background` | `"auto"` | `"auto"` asks the terminal for its background color, or set `"none"`, a hex value, or a 0-255 ANSI index |
 | `claude_config_dirs` | `[]` | extra Claude config directories (`"~/.claude-work"`) whose transcripts supply tab titles; changes apply without a restart |
 | `tab_renaming_plugins` | `[]` | additional plugin IDs that suppress all automatic tab writes when enabled |
-| `auto_titles` | `true` | Claude, Codex, Pi, OmO, OpenCode, Copilot and Antigravity task titles for unnamed tabs, suppressed by competing naming plugins; `false` opts out |
+| `auto_titles` | `true` | Claude, Codex, Pi, OmO, OpenCode, Copilot, Antigravity and Grok task titles, and titles reported to Herdr for any other agent, for unnamed tabs, suppressed by competing naming plugins; `false` opts out |
 | `lowercase_titles` | `false` | lowercase generated task titles; changes apply without a restart and custom names keep their case |
-| `follow_new_sessions` | `false` | `true` lets the next Claude, Codex, Pi, OmO, OpenCode, Copilot or Antigravity session in a pane take over the task title written for the one before it, after `/clear`, a restart or a new terminal; a tab you renamed stays yours |
+| `follow_new_sessions` | `false` | `true` lets the next agent session in a pane take over the task title written for the one before it, after `/clear`, a restart or a new terminal; a tab you renamed stays yours |
 | `tab_status` | `false` | opt in to agent logos and status glyphs in tab names; `false` restores labels still owned by the watcher |
 | `running_time` | `true` | per-row running time (`47s`, `2h04m`); `false` hides it and skips the per-pane `process_info`/`ps` reading, so the bar opens faster |
 | `scope` | `"all"` | the filter the bar opens with: `"agent"` (`@ agents`), `"pane"` (`% panes`), `"tab"` (`$ shells`), `"blocked"` (`! needs you`), `"action"` (`> actions`, with `"actions": true`) or `"all"`; `backspace` on an empty query still clears it, and `ctrl+u` returns to it |
